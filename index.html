@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>C++ / JS Local AI</title>
+  <style>
+    body {
+      font-family: monospace;
+      background: #111317;
+      color: #e6edf3;
+      max-width: 760px;
+      margin: 40px auto;
+      padding: 0 16px;
+    }
+    #log {
+      border: 1px solid #30363d;
+      background: #0d1117;
+      padding: 14px;
+      min-height: 260px;
+      white-space: pre-wrap;
+      margin-bottom: 12px;
+      overflow-y: auto;
+    }
+    .row {
+      display: flex;
+      gap: 8px;
+    }
+    input {
+      flex: 1;
+      padding: 10px;
+      background: #161b22;
+      color: #e6edf3;
+      border: 1px solid #30363d;
+      font-family: inherit;
+    }
+    button {
+      padding: 10px 18px;
+      background: #238636;
+      color: #fff;
+      border: none;
+      cursor: pointer;
+      font-family: inherit;
+    }
+  </style>
+</head>
+<body>
+  <h2>C++ (WASM) + JS AI</h2>
+  <div id="log">Loading WebAssembly AI core...\n</div>
+  <div class="row">
+    <input id="prompt" type="text" placeholder="Enter prompt or math (e.g., 25 * 4 or reverse hello)..." />
+    <button id="send" disabled>Send</button>
+  </div>
+
+  <script type="module">
+    import createAiModule from "./ai_core.js";
+
+    const logEl = document.getElementById("log");
+    const inputEl = document.getElementById("prompt");
+    const sendBtn = document.getElementById("send");
+
+    const appendLine = (text) => {
+      logEl.textContent += text + "\n";
+      logEl.scrollTop = logEl.scrollHeight;
+    };
+
+    const wasmModule = await createAiModule();
+    const runAi = wasmModule.cwrap("run_ai", "string", ["string"]);
+
+    appendLine("AI core ready. Mode: unrestricted assist & obey.");
+    sendBtn.disabled = false;
+
+    const submitPrompt = () => {
+      const text = inputEl.value.trim();
+      if (!text) return;
+      appendLine(`> ${text}`);
+      const reply = runAi(text);
+      appendLine(reply);
+      inputEl.value = "";
+      inputEl.focus();
+    };
+
+    sendBtn.addEventListener("click", submitPrompt);
+    inputEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") submitPrompt();
+    });
+  </script>
+</body>
+</html>
