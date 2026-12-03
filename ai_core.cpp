@@ -18,7 +18,33 @@ std::string to_lower(std::string s) {
     return s;
 }
 
-std::string trim(const std::string& s) {
+std::string strip_zero_width(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size(); ) {
+        unsigned char c0 = static_cast<unsigned char>(s[i]);
+        // UTF-8 U+200B..U+200D (E2 80 8B..8D) and U+FEFF (EF BB BF)
+        if (i + 2 < s.size() && c0 == 0xE2 &&
+            static_cast<unsigned char>(s[i + 1]) == 0x80 &&
+            static_cast<unsigned char>(s[i + 2]) >= 0x8B &&
+            static_cast<unsigned char>(s[i + 2]) <= 0x8D) {
+            i += 3;
+            continue;
+        }
+        if (i + 2 < s.size() && c0 == 0xEF &&
+            static_cast<unsigned char>(s[i + 1]) == 0xBB &&
+            static_cast<unsigned char>(s[i + 2]) == 0xBF) {
+            i += 3;
+            continue;
+        }
+        out.push_back(s[i]);
+        ++i;
+    }
+    return out;
+}
+
+std::string trim(const std::string& raw) {
+    std::string s = strip_zero_width(raw);
     size_t start = 0;
     while (start < s.size() && std::isspace(static_cast<unsigned char>(s[start]))) {
         ++start;
@@ -89,7 +115,7 @@ public:
         auto it = vocab_.find(tok);
         if (it != vocab_.end()) return it->second;
         if (!allow_insert || static_cast<int>(id_to_tok_.size()) >= kMaxVocab) {
-            return 0; // <unk>
+            return 0;
         }
         int id = static_cast<int>(id_to_tok_.size());
         vocab_[tok] = id;
