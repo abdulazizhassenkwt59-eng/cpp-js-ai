@@ -83,6 +83,22 @@
         const url = text.slice(6).trim();
         appendLine(`[NET] Fetching ${url} ...`);
         try {
+          const ytMatch = url.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|shorts\/|embed\/))([A-Za-z0-9_-]{6,})/);
+          if (ytMatch) {
+            const vid = ytMatch[1];
+            const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${vid}`)}&format=json`;
+            try {
+              const res = await fetch(oembedUrl);
+              if (res.ok) {
+                const meta = await res.json();
+                return runAi(`ingest: youtube:${vid} | title: ${meta.title || vid}, author: ${meta.author_name || "unknown"}`);
+              }
+            } catch (_) {
+              // Fallback if browser CORS blocks oEmbed
+            }
+            return runAi(`ingest: youtube:${vid} | video_id ${vid} from ${url}`);
+          }
+
           const res = await fetch(url);
           const body = cleanText(await res.text());
           return runAi(`ingest: ${url} | ${body || "(empty response)"}`);
