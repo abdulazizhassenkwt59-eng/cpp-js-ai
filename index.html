@@ -48,7 +48,7 @@
   <h2>C++ (WASM) + JS AI</h2>
   <div id="log">Loading WebAssembly AI core...\n</div>
   <div class="row">
-    <input id="prompt" type="text" placeholder="Enter prompt or math (e.g., 25 * 4 or reverse hello)..." />
+    <input id="prompt" type="text" placeholder="Try: fetch: https://... or search: C++ or 12 + 8..." />
     <button id="send" disabled>Send</button>
   </div>
 
@@ -67,17 +67,63 @@
     const wasmModule = await createAiModule();
     const runAi = wasmModule.cwrap("run_ai", "string", ["string"]);
 
-    appendLine("AI core ready. Mode: unrestricted assist & obey.");
+    appendLine("AI core ready. Mode: unrestricted assist & obey (net bridge enabled).");
     sendBtn.disabled = false;
 
-    const submitPrompt = () => {
+    const cleanText = (raw) =>
+      raw
+        .replace(/<[^>]*>/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+
+    const handlePrompt = async (text) => {
+      const lower = text.toLowerCase();
+
+      if (lower.startsWith("fetch:")) {
+        const url = text.slice(6).trim();
+        appendLine(`[NET] Fetching ${url} ...`);
+        try {
+          const res = await fetch(url);
+          const body = cleanText(await res.text());
+          return runAi(`ingest: ${url} | ${body || "(empty response)"}`);
+        } catch (err) {
+          return `[NET ERROR] ${err.message || err}`;
+        }
+      }
+
+      if (lower.startsWith("search:")) {
+        const q = text.slice(7).trim();
+        const apiUrl = `https://api.duckduckgo.com/?q=${encodeURIComponent(q)}&format=json&no_html=1&skip_disambig=1`;
+        appendLine(`[NET] Searching "${q}" ...`);
+        try {
+          const res = await fetch(apiUrl);
+          const data = await res.json();
+          const summary =
+            data.AbstractText ||
+            (Array.isArray(data.RelatedTopics) && data.RelatedTopics[0] && data.RelatedTopics[0].Text) ||
+            "No instant abstract returned.";
+          return runAi(`ingest: search:${q} | ${cleanText(summary)}`);
+        } catch (err) {
+          return `[NET ERROR] ${err.message || err}`;
+        }
+      }
+
+      return runAi(text);
+    };
+
+    const submitPrompt = async () => {
       const text = inputEl.value.trim();
       if (!text) return;
       appendLine(`> ${text}`);
-      const reply = runAi(text);
-      appendLine(reply);
       inputEl.value = "";
-      inputEl.focus();
+      sendBtn.disabled = true;
+      try {
+        const reply = await handlePrompt(text);
+        appendLine(reply);
+      } finally {
+        sendBtn.disabled = false;
+        inputEl.focus();
+      }
     };
 
     sendBtn.addEventListener("click", submitPrompt);
