@@ -15,11 +15,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: emscripten-core/setup-emsdk@v1
+      - uses: emscripten-core/setup-emsdk@v13
 
       - name: Compile C++ to WebAssembly
         run: |
-          em++ ai_core.cpp -o ai_core.js \
+          mkdir -p dist
+          cp index.html dist/index.html
+          em++ ai_core.cpp -o dist/ai_core.js \
             -O3 \
             -sSTRICT \
             -sEXPORT_ES6 \
@@ -32,4 +34,4 @@ jobs:
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: .
+          publish_dir: dist
