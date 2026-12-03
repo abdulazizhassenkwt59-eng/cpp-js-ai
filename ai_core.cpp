@@ -23,7 +23,6 @@ std::string strip_zero_width(const std::string& s) {
     out.reserve(s.size());
     for (size_t i = 0; i < s.size(); ) {
         unsigned char c0 = static_cast<unsigned char>(s[i]);
-        // UTF-8 U+200B..U+200D (E2 80 8B..8D) and U+FEFF (EF BB BF)
         if (i + 2 < s.size() && c0 == 0xE2 &&
             static_cast<unsigned char>(s[i + 1]) == 0x80 &&
             static_cast<unsigned char>(s[i + 2]) >= 0x8B &&
@@ -328,6 +327,22 @@ std::string process_prompt(const std::string& raw) {
     }
 
     std::string lower = to_lower(input);
+
+    // Format used by JS after fetching web content: "ingest: <source> | <text>"
+    if (lower.rfind("ingest:", 0) == 0) {
+        std::string rest = trim(input.substr(7));
+        size_t pipe = rest.find('|');
+        std::string src = pipe == std::string::npos ? "web" : trim(rest.substr(0, pipe));
+        std::string body = pipe == std::string::npos ? rest : trim(rest.substr(pipe + 1));
+
+        auto toks = tokenize(body);
+        if (toks.size() > 80) toks.resize(80);
+        brain().train_sequence(toks, 8, 0.06f);
+
+        std::string snippet = body.substr(0, std::min<size_t>(body.size(), 240));
+        brain().remember("last_web", snippet);
+        return "[NET -> BRAIN] Ingested from " + src + ": " + snippet;
+    }
 
     if (lower.rfind("teach:", 0) == 0) {
         std::string corpus = trim(input.substr(6));
