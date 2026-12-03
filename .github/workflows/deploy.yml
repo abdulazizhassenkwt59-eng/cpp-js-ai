@@ -1,0 +1,35 @@
+name: Build WASM & Deploy Pages
+
+on:
+  push:
+    branches: ["main"]
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: emscripten-core/setup-emsdk@v1
+
+      - name: Compile C++ to WebAssembly
+        run: |
+          em++ ai_core.cpp -o ai_core.js \
+            -O3 \
+            -sSTRICT \
+            -sEXPORT_ES6 \
+            -sENVIRONMENT=web \
+            -sALLOW_MEMORY_GROWTH \
+            -sEXPORTED_FUNCTIONS=_run_ai,_malloc,_free \
+            -sEXPORTED_RUNTIME_METHODS=ccall,cwrap,UTF8ToString
+
+      - name: Publish to gh-pages branch
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: .
