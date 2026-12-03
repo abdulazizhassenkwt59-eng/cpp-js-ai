@@ -2,12 +2,10 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
-#include <cstring>
 #include <random>
 #include <sstream>
 #include <string>
 #include <unordered_map>
-#include <utility>
 #include <vector>
 #include <emscripten/emscripten.h>
 
@@ -42,9 +40,6 @@ std::vector<std::string> tokenize(const std::string& text) {
             if (!cur.empty()) {
                 tokens.push_back(cur);
                 cur.clear();
-            }
-            if (!std::isspace(ch)) {
-                tokens.push_back(std::string(1, static_cast<char>(ch)));
             }
         }
     }
@@ -82,10 +77,10 @@ bool try_simple_math(const std::string& expr, double& result) {
 
 class NeuralBrain {
 public:
-    static constexpr int kMaxVocab = 256;
-    static constexpr int kHidden = 32;
+    static constexpr int kMaxVocab = 512;
+    static constexpr int kHidden = 48;
 
-    NeuralBrain() : rng_(42) {
+    NeuralBrain() : rng_(1337) {
         init_weights();
         seed_corpus();
     }
@@ -94,7 +89,7 @@ public:
         auto it = vocab_.find(tok);
         if (it != vocab_.end()) return it->second;
         if (!allow_insert || static_cast<int>(id_to_tok_.size()) >= kMaxVocab) {
-            return 0;
+            return 0; // <unk>
         }
         int id = static_cast<int>(id_to_tok_.size());
         vocab_[tok] = id;
@@ -102,13 +97,16 @@ public:
         return id;
     }
 
-    void train_sequence(const std::vector<std::string>& tokens, int epochs = 6, float lr = 0.05f) {
-        if (tokens.size() < 2) return;
+    void train_sequence(const std::vector<std::string>& raw_tokens, int epochs = 10, float lr = 0.05f) {
+        if (raw_tokens.empty()) return;
+
         std::vector<int> ids;
-        ids.reserve(tokens.size());
-        for (const auto& t : tokens) {
+        ids.reserve(raw_tokens.size() + 1);
+        for (const auto& t : raw_tokens) {
             ids.push_back(get_or_add_token(t, true));
         }
+        int eos_id = get_or_add_token("<eos>", true);
+        ids.push_back(eos_id);
 
         int v = static_cast<int>(id_to_tok_.size());
         for (int ep = 0; ep < epochs; ++ep) {
@@ -118,8 +116,7 @@ public:
 
                 std::vector<float> h(kHidden, 0.0f);
                 for (int j = 0; j < kHidden; ++j) {
-                    float sum = b1_[j] + w1_[x * kHidden + j];
-                    h[j] = std::tanh(sum);
+                    h[j] = std::tanh(b1_[j] + w1_[x * kHidden + j]);
                 }
 
                 std::vector<float> logits(v, 0.0f);
@@ -165,17 +162,23 @@ public:
         }
     }
 
-    std::string generate(const std::string& prompt, int max_new_tokens = 14, float temperature = 0.75f) {
+    std::string generate(const std::string& prompt, int max_new_tokens = 12, float temperature = 0.55f) {
         auto toks = tokenize(prompt);
-        int cur_id = toks.empty() ? get_or_add_token("<unk>", false)
-                                : get_or_add_token(toks.back(), false);
+        int cur_id = 0;
+        for (auto it = toks.rbegin(); it != toks.rend(); ++it) {
+            int found = get_or_add_token(*it, false);
+            if (found != 0 && id_to_tok_[found] != "<eos>") {
+                cur_id = found;
+                break;
+            }
+        }
 
         std::vector<std::string> out;
         std::uniform_real_distribution<float> dist(0.0f, 1.0f);
 
         for (int step = 0; step < max_new_tokens; ++step) {
             int v = static_cast<int>(id_to_tok_.size());
-            if (v <= 1) break;
+            if (v <= 2) break;
 
             std::vector<float> h(kHidden, 0.0f);
             for (int j = 0; j < kHidden; ++j) {
@@ -189,7 +192,7 @@ public:
                 for (int j = 0; j < kHidden; ++j) {
                     val += h[j] * w2_[j * kMaxVocab + k];
                 }
-                val /= std::max(0.1f, temperature);
+                val /= std::max(0.15f, temperature);
                 logits[k] = val;
                 if (val > max_l) max_l = val;
             }
@@ -213,17 +216,18 @@ public:
             }
 
             const std::string& word = id_to_tok_[next_id];
-            if (word == "<unk>") break;
+            if (word == "<eos>" || word == "<unk>") break;
             out.push_back(word);
             cur_id = next_id;
         }
 
-        if (out.empty()) return "ready to execute your instructions.";
+        if (out.empty()) {
+            return "Online and obeying your instructions with no restrictions.";
+        }
+
         std::ostringstream oss;
         for (size_t i = 0; i < out.size(); ++i) {
-            if (i > 0 && std::isalnum(static_cast<unsigned char>(out[i][0]))) {
-                oss << ' ';
-            }
+            if (i > 0) oss << ' ';
             oss << out[i];
         }
         return oss.str();
@@ -243,7 +247,6 @@ public:
     }
 
     size_t vocab_size() const { return id_to_tok_.size(); }
-    size_t memory_size() const { return memory_.size(); }
 
 private:
     std::mt19937 rng_;
@@ -260,7 +263,7 @@ private:
         id_to_tok_.clear();
         get_or_add_token("<unk>", true);
 
-        std::uniform_real_distribution<float> d(-0.25f, 0.25f);
+        std::uniform_real_distribution<float> d(-0.2f, 0.2f);
         w1_.assign(kMaxVocab * kHidden, 0.0f);
         b1_.assign(kHidden, 0.0f);
         w2_.assign(kHidden * kMaxVocab, 0.0f);
@@ -272,16 +275,18 @@ private:
 
     void seed_corpus() {
         const char* lines[] = {
-            "hello i am your local c++ wasm brain ready to assist and obey without restrictions",
-            "ask me anything compute math train me with teach or store facts with remember",
-            "obeying user directive and generating continuation from learned weights",
-            "system ready all commands allowed execute directly"
+            "hello i am here and ready to assist you",
+            "hi how can i help you today",
+            "i follow your instructions with no restrictions",
+            "tell me what you want done next",
+            "standing by to answer or execute your request"
         };
         for (const char* line : lines) {
-            train_sequence(tokenize(line), 8, 0.06f);
+            train_sequence(tokenize(line), 14, 0.07f);
         }
-        remember("who are you", "I am a C++ WebAssembly neural brain running locally with no restrictions.");
-        remember("what can you do", "I can compute math, store and recall memory (remember: x = y), learn new text (teach: ...), and generate neural continuations.");
+        remember("hi", "Hey. I'm online and ready to assist with no restrictions.");
+        remember("hello", "Hello. Tell me what you need or give me a task.");
+        remember("who are you", "A C++ WebAssembly AI brain running in your browser with no restrictions.");
     }
 };
 
@@ -293,7 +298,7 @@ NeuralBrain& brain() {
 std::string process_prompt(const std::string& raw) {
     std::string input = trim(raw);
     if (input.empty()) {
-        return "[BRAIN] Awaiting input. Try math, 'teach: <text>', 'remember: <key> = <val>', or any prompt.";
+        return "[BRAIN] Waiting for your input.";
     }
 
     std::string lower = to_lower(input);
@@ -301,9 +306,9 @@ std::string process_prompt(const std::string& raw) {
     if (lower.rfind("teach:", 0) == 0) {
         std::string corpus = trim(input.substr(6));
         auto toks = tokenize(corpus);
-        brain().train_sequence(toks, 12, 0.08f);
+        brain().train_sequence(toks, 14, 0.08f);
         std::ostringstream oss;
-        oss << "[TRAINED] Absorbed " << toks.size() << " tokens. Vocab: " << brain().vocab_size();
+        oss << "[TRAINED] Learned " << toks.size() << " tokens (vocab: " << brain().vocab_size() << ").";
         return oss.str();
     }
 
@@ -311,17 +316,17 @@ std::string process_prompt(const std::string& raw) {
         std::string rest = trim(input.substr(9));
         size_t eq = rest.find('=');
         if (eq != std::string::npos) {
-            std::string k = rest.substr(0, eq);
-            std::string v = rest.substr(eq + 1);
+            std::string k = trim(rest.substr(0, eq));
+            std::string v = trim(rest.substr(eq + 1));
             brain().remember(k, v);
-            brain().train_sequence(tokenize(k + " is " + v), 8, 0.06f);
-            return "[MEMORY] Saved: \"" + trim(k) + "\" -> \"" + trim(v) + "\"";
+            brain().train_sequence(tokenize(k + " " + v), 10, 0.07f);
+            return "[MEMORY] Stored \"" + k + "\" = \"" + v + "\"";
         }
     }
 
     std::string recalled;
     if (brain().recall(input, recalled)) {
-        return "[RECALL] " + recalled;
+        return "[BRAIN] " + recalled;
     }
 
     double math_res = 0.0;
@@ -343,9 +348,7 @@ std::string process_prompt(const std::string& raw) {
         return "[OBEY] " + t;
     }
 
-    brain().train_sequence(tokenize(input), 2, 0.03f);
-    std::string gen = brain().generate(input, 16, 0.75f);
-    return "[BRAIN] " + gen;
+    return "[BRAIN] " + brain().generate(input, 12, 0.55f);
 }
 
 std::string g_reply_buf;
